@@ -163,8 +163,10 @@ class MainActivity : Activity() {
             }.setNegativeButton("Cancel", null).show()
     }
 
+    val versionName: String by lazy { try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" } }
+
     fun menu(items: List<Pair<String, () -> Unit>>) {
-        AlertDialog.Builder(this).setTitle("TinyBox")
+        AlertDialog.Builder(this).setTitle("TinyBox $versionName")
             .setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }
             .setNegativeButton("Close", null).show()
     }
@@ -317,6 +319,7 @@ class MainActivity : Activity() {
     /** list the track's folder; tap a folder to open it, a sample to load (and hear) it */
     fun browse(t: Int) {
         val tr = tree() ?: run { toast("Choose your samples folder"); pickFolder(t); return }
+        if (project.tracks[t].sampleDir.isEmpty()) linkFromUri(t, tr)
         val stack = browseStack[t]; val names = browseNames[t]
         if (stack.isEmpty()) {
             // a track with no folder yet starts one level above the last folder used (e.g. "Drums")
@@ -358,11 +361,37 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Samples loaded before folders were remembered (or via the plain file picker from inside the
+     * samples folder) can still be linked: their document id is a path like "primary:Samples/Kick/x.wav",
+     * so the folder chain can be rebuilt from it. Returns true if the track is now linked.
+     */
+    private fun linkFromUri(t: Int, tr: Uri): Boolean {
+        val tk = project.tracks[t]
+        val uri = tk.sampleUri?.let { Uri.parse(it) } ?: return false
+        return try {
+            val root = DocumentsContract.getTreeDocumentId(tr)
+            val doc = DocumentsContract.getDocumentId(uri)
+            if (!doc.startsWith(root) || !doc.contains('/')) return false
+            val parent = doc.substringBeforeLast('/')
+            if (!parent.startsWith(root)) return false
+            val stack = arrayListOf(root)
+            val rel = parent.removePrefix(root).trim('/')
+            if (rel.isNotEmpty()) { var acc = root; for (seg in rel.split('/')) { acc = if (acc.endsWith(":")) "$acc$seg" else "$acc/$seg"; stack.add(acc) } }
+            tk.sampleDir = stack
+            tk.sampleDirName = if (rel.isEmpty()) "Samples" else rel.substringAfterLast('/')
+            browseStack[t].clear(); browseStack[t].addAll(stack)
+            browseNames[t].clear(); browseNames[t].add("Samples"); if (rel.isNotEmpty()) browseNames[t].addAll(rel.split('/'))
+            true
+        } catch (_: Exception) { false }
+    }
+
     /** step to the previous / next sample in the folder this track's sample came from */
     fun nextSample(t: Int, dir: Int) {
         val tr = tree()
         val tk = project.tracks[t]
-        if (tr == null || tk.sampleDir.isEmpty()) { browse(t); return }
+        if (tr != null && tk.sampleDir.isEmpty()) linkFromUri(t, tr)
+        if (tr == null || tk.sampleDir.isEmpty()) { toast("Track ${t + 1} isn't linked to a folder yet — pick a sample with BROWSE"); browse(t); return }
         val cached = trackBrowse[t]
         if (cached != null && cached.first.isNotEmpty()) { stepTo(t, tr, cached.first, cached.second + dir); return }
         // not cached yet (e.g. after reopening the app): list the track's folder, find the current sample, then step

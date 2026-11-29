@@ -648,7 +648,7 @@ class GrooveView(private val app: MainActivity) : View(app) {
         text.textAlign = Paint.Align.LEFT; text.textSize = 2f * u; text.color = subText
         val nm = tr.sampleName ?: "No sample loaded — tap LOAD (wav, mp3, flac, ogg, m4a)"
         val info = if (sliceEdit) "EDIT: tap = add slice • drag marker = move • hold marker = delete • drag empty = scroll"
-            else "$nm  •  ${tr.slices.size} slices  •  sens ${(tr.sliceSens * 100).roundToInt()}%  •  zoom ${zoom}x"
+            else "$nm  •  ${tr.sampleDirName?.let { "📁 $it" } ?: "no folder"}  •  ${tr.slices.size} slices  •  sens ${(tr.sliceSens * 100).roundToInt()}%  •  zoom ${zoom}x"
         c.drawText(info.take(110), slicerBtns.last().second.right + 2f * u, slicerBtns[0].second.centerY() + .7f * u, text)
         text.textAlign = Paint.Align.CENTER
         fill.color = panel; c.drawRoundRect(waveRect, u, u, fill)
@@ -718,7 +718,8 @@ class GrooveView(private val app: MainActivity) : View(app) {
         stroke.color = lockCol; stroke.strokeWidth = 3f
         c.drawLine(xs, smpWave.top, xs, smpWave.bottom, stroke); c.drawLine(xe, smpWave.top, xe, smpWave.bottom, stroke)
         text.textAlign = Paint.Align.LEFT; text.textSize = 1.8f * u; text.color = subText
-        c.drawText("${d.name} • Start/Length knobs trim • steps' NOTE transposes (C4 = original)", smpWave.left + u, smpWave.top + 2.2f * u, text)
+        val folder = tr.sampleDirName?.let { "📁 $it  ◀ ▶ stay in this folder" } ?: "not linked to a folder — use BROWSE"
+        c.drawText("${d.name}  •  $folder", smpWave.left + u, smpWave.top + 2.2f * u, text)
         text.textAlign = Paint.Align.CENTER
     }
 
