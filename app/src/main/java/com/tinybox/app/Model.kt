@@ -265,6 +265,9 @@ class TrackData {
     val insType = IntArray(2)
     var sampleUri: String? = null
     var sampleName: String? = null
+    /** folder path (document ids, root first) the sample was browsed from; prev/next stay in this folder */
+    var sampleDir: List<String> = listOf()
+    var sampleDirName: String? = null
     var slices: IntArray = intArrayOf(0)
     var sliceSens = .6f
     fun setMachineDefaults(m: Int) {
@@ -417,6 +420,8 @@ class Project {
             j.put("params", JSONArray(tr.params.map { it.toDouble() }))
             tr.sampleUri?.let { j.put("sampleUri", it) }
             tr.sampleName?.let { j.put("sampleName", it) }
+            if (tr.sampleDir.isNotEmpty()) j.put("sampleDir", JSONArray(tr.sampleDir))
+            tr.sampleDirName?.let { j.put("sampleDirName", it) }
             j.put("slices", JSONArray(tr.slices.toList()))
             j.put("sliceSens", tr.sliceSens.toDouble())
             ta.put(j)
@@ -486,6 +491,8 @@ class Project {
                     j.optJSONArray("params")?.let { a -> for (i in 0 until minOf(a.length(), TRACK_PARAMS)) tr.params[i] = a.getDouble(i).toFloat() }
                     tr.sampleUri = if (j.has("sampleUri")) j.getString("sampleUri") else null
                     tr.sampleName = if (j.has("sampleName")) j.getString("sampleName") else null
+                    j.optJSONArray("sampleDir")?.let { a -> tr.sampleDir = List(a.length()) { a.getString(it) } }
+                    tr.sampleDirName = if (j.has("sampleDirName")) j.getString("sampleDirName") else null
                     j.optJSONArray("slices")?.let { a -> tr.slices = IntArray(a.length()) { a.getInt(it) } }
                     if (tr.slices.isEmpty()) tr.slices = intArrayOf(0)
                     tr.sliceSens = j.optDouble("sliceSens", .6).toFloat()

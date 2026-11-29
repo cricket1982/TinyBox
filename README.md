@@ -36,6 +36,9 @@ To build on GitHub and install on the tablet without a cable, see **GITHUB_SETUP
 
 Every track also has **Level, Pan, Delay send and Reverb send**. The master section has a tempo-synced ping-pong delay, a reverb, drive and a soft limiter.
 
+## v0.8.1
+- **Each track keeps its own sample folder:** loading a sample from a folder links that track to it, and the link is saved with the project. **◀ / ▶** always step through that track's folder, even after restarting the app: a kick track keeps loading kicks and a snare track keeps loading snares. A short message shows the folder name and position, e.g. "Kicks: 4/23 …". **BROWSE** opens in the track's own folder. A track with no folder yet opens one level above the last folder you used, e.g. your "Drums" folder with Kick, Snare and Hat inside.
+
 ## v0.8
 - **Sample browser:** on Sampler, Slicer and Granular tracks, **BROWSE** opens your samples folder. You choose the folder once and it's remembered; use *Change folder…* to switch. Tap a subfolder to open it, or a sample to load it. **◀ / ▶** step to the previous or next sample in the same folder, and every sample plays automatically when it loads.
 - **SOUND 2 tab:** a second page of 16 knobs for the deep engines. Second-page knobs can be p-locked and used as LFO destinations.

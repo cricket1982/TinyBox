@@ -103,6 +103,7 @@ class MainActivity : Activity() {
         Native.queuePattern(0)
         for (t in 0 until TRACKS) { decoded[t] = null; peakCaches[t] = null }
         project.pushAll()
+        restoreBrowseState()
         view.onProjectLoaded()
         for (t in 0 until TRACKS) {
             val uri = project.tracks[t].sampleUri ?: continue
@@ -154,7 +155,8 @@ class MainActivity : Activity() {
                 else {
                     val p = Project()
                     for (t in 0 until TRACKS) { p.tracks[t].machine = project.tracks[t].machine; project.tracks[t].params.copyInto(p.tracks[t].params)
-                        p.tracks[t].sampleUri = project.tracks[t].sampleUri; p.tracks[t].sampleName = project.tracks[t].sampleName; p.tracks[t].slices = project.tracks[t].slices.copyOf() }
+                        p.tracks[t].sampleUri = project.tracks[t].sampleUri; p.tracks[t].sampleName = project.tracks[t].sampleName; p.tracks[t].slices = project.tracks[t].slices.copyOf()
+                        p.tracks[t].sampleDir = project.tracks[t].sampleDir; p.tracks[t].sampleDirName = project.tracks[t].sampleDirName }
                     p.bpm = project.bpm
                     applyProject(p)
                 }
@@ -254,19 +256,28 @@ class MainActivity : Activity() {
         val uri = data?.data ?: return
         try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
         val t = pendingSampleTrack.takeIf { it in 0 until TRACKS } ?: return
-        if (requestCode == 4242) { trackBrowse[t] = null; loadSampleAsync(t, uri, keepSlices = false, audition = true) }
+        if (requestCode == 4242) {
+            trackBrowse[t] = null; project.tracks[t].sampleDir = listOf(); project.tracks[t].sampleDirName = null
+            browseStack[t].clear(); browseNames[t].clear()
+            loadSampleAsync(t, uri, keepSlices = false, audition = true)
+        }
         if (requestCode == 4343) {
             prefs.edit().putString("sampleTree", uri.toString()).apply()
-            browseStack.clear()
+            for (k in 0 until TRACKS) { browseStack[k].clear(); browseNames[k].clear(); trackBrowse[k] = null; project.tracks[k].sampleDir = listOf() }
+            lastStack = listOf(); lastNames = listOf()
             browse(t)
         }
     }
 
     // ------------------------------------------------------------ sample folder browser
+    // Each track remembers the folder its sample came from (saved with the project), so the
+    // prev / next buttons keep stepping through that folder - kicks stay kicks, snares stay snares.
     class Entry(val name: String, val docId: String, val isDir: Boolean)
     private val audioExt = setOf("wav", "wave", "aif", "aiff", "mp3", "flac", "ogg", "m4a", "aac", "opus")
-    private val browseStack = ArrayList<String>()           // doc ids from the root folder down to the current one
-    private val trackBrowse = arrayOfNulls<Pair<List<Entry>, Int>>(TRACKS)   // files of the folder a sample came from + position
+    private val browseStack = Array(TRACKS) { ArrayList<String>() }   // per-track: doc ids root -> current folder
+    private val browseNames = Array(TRACKS) { ArrayList<String>() }   // folder names for the dialog title
+    private var lastStack: List<String> = listOf(); private var lastNames: List<String> = listOf()
+    private val trackBrowse = arrayOfNulls<Pair<List<Entry>, Int>>(TRACKS)   // cached file list + position
     private fun tree(): Uri? = prefs.getString("sampleTree", null)?.let { Uri.parse(it) }
 
     fun pickFolder(t: Int) {
@@ -292,26 +303,50 @@ class MainActivity : Activity() {
         return out.sortedWith(compareBy<Entry>({ !it.isDir }, { it.name.lowercase() }))
     }
 
-    /** list the current folder; tap a folder to open it, a sample to load (and hear) it */
+    /** reset per-track browse state from the (newly loaded) project */
+    private fun restoreBrowseState() {
+        for (t in 0 until TRACKS) {
+            trackBrowse[t] = null
+            browseStack[t].clear(); browseNames[t].clear()
+            val d = project.tracks[t].sampleDir
+            if (d.isNotEmpty()) { browseStack[t].addAll(d); repeat(d.size) { browseNames[t].add("") } }
+            project.tracks[t].sampleDirName?.let { if (browseNames[t].isNotEmpty()) browseNames[t][browseNames[t].size - 1] = it }
+        }
+    }
+
+    /** list the track's folder; tap a folder to open it, a sample to load (and hear) it */
     fun browse(t: Int) {
         val tr = tree() ?: run { toast("Choose your samples folder"); pickFolder(t); return }
-        if (browseStack.isEmpty()) browseStack.add(try { DocumentsContract.getTreeDocumentId(tr) } catch (_: Exception) { prefs.edit().remove("sampleTree").apply(); pickFolder(t); return })
-        val dirId = browseStack.last()
+        val stack = browseStack[t]; val names = browseNames[t]
+        if (stack.isEmpty()) {
+            // a track with no folder yet starts one level above the last folder used (e.g. "Drums")
+            if (lastStack.size > 1) { stack.addAll(lastStack.dropLast(1)); names.addAll(lastNames.dropLast(1)) }
+            else {
+                val root = try { DocumentsContract.getTreeDocumentId(tr) } catch (_: Exception) { prefs.edit().remove("sampleTree").apply(); pickFolder(t); return }
+                stack.add(root); names.add("Samples")
+            }
+        }
+        val dirId = stack.last()
         thread {
             val entries = listDir(tr, dirId)
             ui.post {
                 val files = entries.filter { !it.isDir }
                 val items = ArrayList<String>()
-                if (browseStack.size > 1) items.add("⬆  ..")
+                if (stack.size > 1) items.add("⬆  ..")
                 entries.forEach { items.add(if (it.isDir) "📁  ${it.name}" else "♪  ${it.name}") }
                 if (entries.isEmpty()) items.add("(no audio files here)")
-                AlertDialog.Builder(this).setTitle(if (browseStack.size > 1) "Samples  ›  folder ${browseStack.size - 1}" else "Samples")
+                val title = "Track ${t + 1}: " + names.filter { it.isNotEmpty() }.takeLast(2).joinToString("  ›  ").ifEmpty { "Samples" }
+                AlertDialog.Builder(this).setTitle(title)
                     .setItems(items.toTypedArray()) { _, w ->
                         var i = w
-                        if (browseStack.size > 1) { if (i == 0) { browseStack.removeAt(browseStack.size - 1); browse(t); return@setItems }; i-- }
+                        if (stack.size > 1) { if (i == 0) { stack.removeAt(stack.size - 1); names.removeAt(names.size - 1); browse(t); return@setItems }; i-- }
                         val e = entries.getOrNull(i) ?: return@setItems
-                        if (e.isDir) { browseStack.add(e.docId); browse(t) }
+                        if (e.isDir) { stack.add(e.docId); names.add(e.name); browse(t) }
                         else {
+                            // link this track to the folder the sample came from
+                            val tk = project.tracks[t]
+                            tk.sampleDir = stack.toList(); tk.sampleDirName = names.lastOrNull()
+                            lastStack = stack.toList(); lastNames = names.toList()
                             trackBrowse[t] = files to files.indexOf(e)
                             loadSampleAsync(t, DocumentsContract.buildDocumentUriUsingTree(tr, e.docId), keepSlices = false, audition = true)
                         }
@@ -323,15 +358,31 @@ class MainActivity : Activity() {
         }
     }
 
-    /** step to the previous / next sample in the folder the current one came from */
+    /** step to the previous / next sample in the folder this track's sample came from */
     fun nextSample(t: Int, dir: Int) {
         val tr = tree()
-        val tb = trackBrowse[t]
-        if (tr == null || tb == null || tb.first.isEmpty()) { browse(t); return }
-        val n = tb.first.size
-        val idx = ((tb.second + dir) % n + n) % n
-        trackBrowse[t] = tb.first to idx
-        loadSampleAsync(t, DocumentsContract.buildDocumentUriUsingTree(tr, tb.first[idx].docId), keepSlices = false, audition = true)
+        val tk = project.tracks[t]
+        if (tr == null || tk.sampleDir.isEmpty()) { browse(t); return }
+        val cached = trackBrowse[t]
+        if (cached != null && cached.first.isNotEmpty()) { stepTo(t, tr, cached.first, cached.second + dir); return }
+        // not cached yet (e.g. after reopening the app): list the track's folder, find the current sample, then step
+        val folder = tk.sampleDir.last()
+        thread {
+            val files = listDir(tr, folder).filter { !it.isDir }
+            ui.post {
+                if (files.isEmpty()) { toast("That sample folder is empty or no longer available"); browse(t); return@post }
+                val cur = files.indexOfFirst { it.name == tk.sampleName }
+                stepTo(t, tr, files, if (cur < 0) (if (dir > 0) 0 else files.size - 1) else cur + dir)
+            }
+        }
+    }
+
+    private fun stepTo(t: Int, tr: Uri, files: List<Entry>, i: Int) {
+        val n = files.size
+        val idx = ((i % n) + n) % n
+        trackBrowse[t] = files to idx
+        loadSampleAsync(t, DocumentsContract.buildDocumentUriUsingTree(tr, files[idx].docId), keepSlices = false, audition = true)
+        toast("${project.tracks[t].sampleDirName ?: "Folder"}: ${idx + 1}/$n  ${files[idx].name}")
     }
 
     private fun audition(t: Int) {
