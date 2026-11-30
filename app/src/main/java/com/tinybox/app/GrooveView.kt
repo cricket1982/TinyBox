@@ -187,7 +187,8 @@ class GrooveView(private val app: MainActivity) : View(app) {
             val l = x0 + k * mw + .4f * u; val r = x0 + (k + 1) * mw - .4f * u
             mfxCol[k].set(l, 9.5f * u, r, h - u)
             if (k < 4) mfxType[k].set(l + .6f * u, 15f * u, r - .6f * u, 21f * u)
-            for (j in 0 until 4) mfxKnobs[k][j].set(l, (22.5f + j * 19f) * u, r, (40.5f + j * 19f) * u)
+            val kh = (h / u - 1f - 22f) / 7f
+            for (j in 0 until 7) mfxKnobs[k][j].set(l, (22f + j * kh) * u, r, (22f + (j + 1) * kh) * u)
         }
         // sampler (one-shot) on the PADS page: load + waveform on top, pads below
         smpLoad.set(x0, 9.5f * u, x0 + 10f * u, 15f * u)
@@ -273,7 +274,7 @@ class GrooveView(private val app: MainActivity) : View(app) {
     private val lfoSync = Array(4) { RectF() }; private val lfoRetrig = Array(4) { RectF() }
     private val lfoDest = Array(4) { Array(3) { RectF() } }; private val lfoDepth = Array(4) { Array(3) { RectF() } }
     private val mfxCol = Array(5) { RectF() }; private val mfxType = Array(4) { RectF() }
-    private val mfxKnobs = Array(5) { Array(4) { RectF() } }
+    private val mfxKnobs = Array(5) { Array(7) { RectF() } }
     private val smpLoad = RectF(); private val smpWave = RectF(); private val bigPadsLow = Array(TRACKS) { RectF() }
     private fun oneShotSel() = !showMaster && tr.machine == 20
     private fun onPadsPage() = pageMode == 4
@@ -543,17 +544,15 @@ class GrooveView(private val app: MainActivity) : View(app) {
             for (slot in 0 until 2) {
                 val ty = tr.insType[slot]
                 drawBtn(c, insTypeRect(slot), "${if (slot == 0) "A" else "B"}: ${Defs.inserts[ty].name}", ty > 0, onCol = 0xFF4FD6C8.toInt(), ts = 2.1f)
-                for (j in 0 until 4) {
-                    val i = 16 + slot * 4 + j
+                for (cell in 1..7) {
+                    val i = Defs.insIndex(slot, if (cell == 7) 6 else cell - 1)
                     val name = proj.paramName(selTrack, i)
                     if (name.isEmpty()) continue
                     val locked = s != null && s.lock[i] >= 0f
                     val v = if (locked) s!!.lock[i] else tr.params[i]
-                    drawKnob(c, soundKnobs[slot * 8 + 1 + j], name.substring(2), v, proj.formatParam(selTrack, i, v), 0xFF4FD6C8.toInt(), true, locked)
+                    drawKnob(c, soundKnobs[slot * 8 + cell], name.substring(2), v, proj.formatParam(selTrack, i, v), 0xFF4FD6C8.toInt(), true, locked)
                 }
             }
-            text.textSize = 1.8f * u; text.color = subText
-            c.drawText("Inserts run before the mixer, in order A → B", soundKnobs[6].right, soundKnobs[14].centerY(), text)
             return
         }
         if (knobTab == 2 && def.params2.isEmpty()) knobTab = 0
@@ -575,9 +574,9 @@ class GrooveView(private val app: MainActivity) : View(app) {
     private fun knobParam(cell: Int): Int {
         if (knobTab == 0) return if (proj.paramName(selTrack, cell).isEmpty()) -1 else cell
         if (knobTab == 2) { val i = 24 + cell; return if (proj.paramName(selTrack, i).isEmpty()) -1 else i }
-        val slot = cell / 8; val j = cell % 8 - 1
-        if (j !in 0..3) return -1
-        val i = 16 + slot * 4 + j
+        val slot = cell / 8; val col = cell % 8
+        if (col == 0) return -1
+        val i = Defs.insIndex(slot, if (col == 7) 6 else col - 1)
         return if (proj.paramName(selTrack, i).isEmpty()) -1 else i
     }
 
@@ -831,8 +830,8 @@ class GrooveView(private val app: MainActivity) : View(app) {
                 text.textSize = 1.9f * u; text.color = textCol
                 c.drawText(String.format("GR -%.1f dB", gr), bar.centerX(), bar.centerY() + .7f * u, text)
             }
-            for (j in 0 until 4) {
-                val i = if (k < 4) 16 + k * 4 + j else 9 + j
+            for (j in 0 until (if (k < 4) 7 else 4)) {
+                val i = if (k < 4) Defs.insIndex(k, j) else 9 + j
                 val name = proj.masterParamName(i)
                 if (name.isEmpty()) continue
                 val label = if (k < 4) name.substringAfter(' ') else name
@@ -974,8 +973,8 @@ class GrooveView(private val app: MainActivity) : View(app) {
             for (k in 0 until 5) {
                 if (!mfxCol[k].contains(x, y)) continue
                 if (k < 4 && mfxType[k].contains(x, y)) return Target.Btn("MFX$k")
-                for (j in 0 until 4) if (mfxKnobs[k][j].contains(x, y)) {
-                    val i = if (k < 4) 16 + k * 4 + j else 9 + j
+                for (j in 0 until (if (k < 4) 7 else 4)) if (mfxKnobs[k][j].contains(x, y)) {
+                    val i = if (k < 4) Defs.insIndex(k, if (j == 6) 6 else j) else 9 + j
                     return if (proj.masterParamName(i).isEmpty()) null else Target.MasterKnob(i)
                 }
             }

@@ -159,6 +159,8 @@ JFN(void, setRes)(JNIEnv *, jclass, jint p, jint t, jint res) {
     if (!gEngine || p < 0 || p >= kPatterns || t < 0 || t >= kTracks) return;
     gEngine->patterns[p].res[t] = (uint8_t)std::clamp(res, 0, 2);
 }
+/** build the wavetables in the background at start-up so choosing the engine never stalls */
+JFN(void, warmup)(JNIEnv *, jclass) { wt::bank(); }
 JFN(void, setMasterFx)(JNIEnv *, jclass, jint slot, jint type) {
     if (!gEngine || slot < 0 || slot > 3) return;
     gEngine->mfx[slot].type.store(std::clamp(type, 0, INS_COUNT - 1));

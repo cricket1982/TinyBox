@@ -36,6 +36,21 @@ To build on GitHub and install on the tablet without a cable, see **GITHUB_SETUP
 
 Every track also has **Level, Pan, Delay send and Reverb send**. The master section has a tempo-synced ping-pong delay, a reverb, drive and a soft limiter.
 
+## v0.9
+- **Wavetable synth:** 32 built-in tables of 16 frames each, generated at start-up and band-limited per octave, so they stay clean at any pitch.
+  - **Tables:** Basic, PWM, Sync Saw, Sync Sine, Formant, Vowels, Harmonic, Odd Build, Saw Build, Organ, Bell, FM 1:1, FM 1:2, FM 1:3, Wavefold, Drive, Bit Saw, Noise Spec, Chebyshev, Comb, Reso Sweep, Tilt, PPG Steps, Octaves, Asym Pulse, Phase Dist, Choir, Glass, Metallic, Gaps, Drift and Ring.
+  - **Page 1:** Table, Position, position envelope amount (±), position LFO depth and rate, Detune, Unison (1–4, spread in stereo), Sub, Cutoff, Reso, filter envelope amount (±) and Drive.
+  - **Page 2:** three ADSR envelopes (position, filter, amp), filter type (LP12, LP24, BP, HP), key tracking, velocity → amp, and Vibrato.
+- **Inserts and master FX:** up to 6 controls plus Mix per slot, all p-lockable and LFO-assignable. New types:
+  - **Tape Deck:** Saturate, Warmth, Wow, Flutter, WowRate and Age. The signal path is pre-emphasis → asymmetric tape saturation → de-emphasis, then a delay line for wow (slow sine plus random drift) and flutter (fast sine plus noise), a head bump (~95 Hz), a softened top end, and with Age: more high-frequency loss, hiss and slight level wobble. Saturation is almost clean at 0 and gets warmer as you turn it up.
+  - **Reverb:** Size, Damp and Level, as a per-track room or plate.
+  - **Sync Delay:** tempo-synced from 1/32 to 1/2, with Feedback, Ping-pong, Tone and Mod.
+  - **Auto Filter:** Cutoff, Reso, envelope amount (±), LFO rate and depth, and Mode (LP, BP, HP).
+  - **Transient:** Attack and Sustain (±12 dB each) plus Output.
+  - **Vinyl:** Crackle, Hiss, Wear and Warp.
+  - **Exciter:** Freq, Amount and Air.
+  - **Gate:** Threshold, Release and Range.
+
 ## v0.8.1
 - **Each track keeps its own sample folder:** loading a sample from a folder links that track to it, and the link is saved with the project. **◀ / ▶** always step through that track's folder, even after restarting the app: a kick track keeps loading kicks and a snare track keeps loading snares. A short message shows the folder name and position, e.g. "Kicks: 4/23 …". **BROWSE** opens in the track's own folder. A track with no folder yet opens one level above the last folder you used, e.g. your "Drums" folder with Kick, Snare and Hat inside.
 

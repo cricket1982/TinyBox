@@ -9,7 +9,7 @@ const val MAX_STEPS = 128
 const val PATTERNS = 8
 const val TRACK_PARAMS = 48   // 0-11 sound, 12-15 level/pan/delay/reverb, 16-23 inserts, 24-39 sound page 2
 const val DEST_STRIDE = 64
-const val MASTER_PARAMS = 40   // 0..12 master + compressor, 16..31 master FX chain (4 slots x 4)
+const val MASTER_PARAMS = 56   // 0..12 master + compressor, 16..31 master FX (4 slots x 3 controls + mix), 40..55 FX controls 4-6
 
 enum class Kind { DRUM, SLICER, SYNTH, GRAIN }
 
@@ -96,9 +96,15 @@ object Defs {
             listOf("F Atk", "F Dec", "F Sus", "F Rel", "A Atk", "A Dec", "A Sus", "A Rel",
                    "FiltType", "KeyTrk", "PWM", "Sync", "Unison", "Vel>Filt", "Vel>Amp", "Vibrato"),
             listOf(.02f, .45f, .3f, .4f, .02f, .5f, .8f, .4f, .3f, .5f, 0f, 0f, 0f, .3f, .5f, 0f)),
+        MachineDef("Wavetable", "WT", Kind.SYNTH,
+            listOf("Table", "Position", "PosEnv", "LFO Dep", "LFO Rate", "Detune", "Unison", "Sub", "Cutoff", "Reso", "FEnv", "Drive"),
+            listOf(.01f, .3f, .5f, 0f, .3f, .3f, 0f, 0f, .55f, .2f, .7f, 0f),
+            listOf("P Atk", "P Dec", "P Sus", "P Rel", "F Atk", "F Dec", "F Sus", "F Rel",
+                   "A Atk", "A Dec", "A Sus", "A Rel", "FiltType", "KeyTrk", "Vel>Amp", "Vibrato"),
+            listOf(.02f, .5f, .4f, .4f, .02f, .45f, .3f, .4f, .02f, .5f, .8f, .4f, 0f, .5f, .5f, 0f)),
     )
     /** order + group names for the machine picker */
-    val pickerOrder = listOf(0, 1, 2, 3, 4, 5, 14, 15, 16, 20, 6, 7, 8, 13, 21, 9, 11, 10, 23, 12, 22, 17, 18, 19)
+    val pickerOrder = listOf(0, 1, 2, 3, 4, 5, 14, 15, 16, 20, 6, 7, 8, 13, 21, 9, 11, 10, 23, 24, 12, 22, 17, 18, 19)
     fun group(m: Int) = when (m) {
         in 0..5 -> "Classic drum"; 14, 15, 16 -> "Unusual drum"; 6, 7, 8, 13, 21 -> "Physical model"
         9, 11, 20 -> "Sample"; else -> "Synth"
@@ -120,16 +126,44 @@ object Defs {
         InsertDef("Fold", listOf("Fold", "Symm"), listOf(.3f, .5f)),
         InsertDef("Tape", listOf("Drive", "Wobble", "Tone"), listOf(.3f, .3f, .6f)),
         InsertDef("Width", listOf("Width", "BassMono"), listOf(.6f, .5f)),
+        InsertDef("Tape Deck", listOf("Saturate", "Warmth", "Wow", "Flutter", "WowRate", "Age"), listOf(.3f, .4f, .3f, .25f, .4f, .15f)),
+        InsertDef("Reverb", listOf("Size", "Damp", "Level"), listOf(.5f, .4f, .3f)),
+        InsertDef("Sync Delay", listOf("Time", "Feedbk", "PingPong", "Tone", "Mod"), listOf(.4f, .4f, .6f, .6f, .1f)),
+        InsertDef("Auto Filter", listOf("Cutoff", "Reso", "EnvAmt", "LFORate", "LFODep", "Mode"), listOf(.35f, .45f, .75f, .3f, 0f, 0f)),
+        InsertDef("Transient", listOf("Attack", "Sustain", "Output"), listOf(.65f, .5f, .5f)),
+        InsertDef("Vinyl", listOf("Crackle", "Hiss", "Wear", "Warp"), listOf(.3f, .2f, .3f, .1f)),
+        InsertDef("Exciter", listOf("Freq", "Amount", "Air"), listOf(.5f, .3f, .2f)),
+        InsertDef("Gate", listOf("Thresh", "Release", "Range"), listOf(.3f, .3f, 1f)),
     )
-    fun formatInsert(ty: Int, j: Int, v: Float): String = when {
-        j == 3 -> "${(v * 100).roundToInt()}%"
-        ty == 1 && j == 2 -> if (v < .33f) "LP" else if (v < .66f) "BP" else "HP"
-        ty == 8 && j == 2 -> if (v < .5f) "Trem" else "Pan"
+    /** param index of insert control c (0..5) or mix (c = 6) in slot s - same layout for tracks and master */
+    fun insIndex(s: Int, c: Int): Int = when { c == 6 -> 16 + s * 4 + 3; c < 3 -> 16 + s * 4 + c; else -> 40 + s * 4 + (c - 3) }
+    /** inverse of insIndex: (slot, control) or null */
+    fun insSlot(i: Int, slots: Int): Pair<Int, Int>? = when {
+        i in 16 until 16 + slots * 4 -> { val s = (i - 16) / 4; val j = (i - 16) % 4; s to (if (j == 3) 6 else j) }
+        i in 40 until 40 + slots * 4 -> { val s = (i - 40) / 4; val j = (i - 40) % 4; if (j == 3) null else s to (3 + j) }
+        else -> null
+    }
+    fun insName(ty: Int, c: Int): String = if (ty <= 0) "" else if (c == 6) "Mix" else inserts[ty].params.getOrElse(c) { "" }
+    fun insDefault(ty: Int, c: Int): Float = if (c == 6) 1f else inserts[ty].defaults.getOrElse(c) { .5f }
+    private val syncDivs = listOf("1/32", "1/16", "3/32", "1/8", "3/16", "1/4", "3/8", "1/2")
+    fun formatInsert(ty: Int, c: Int, v: Float): String = when {
+        c == 6 -> "${(v * 100).roundToInt()}%"
+        ty == 1 && c == 2 -> if (v < .33f) "LP" else if (v < .66f) "BP" else "HP"
+        ty == 17 && c == 5 -> if (v < .33f) "LP" else if (v < .66f) "BP" else "HP"
+        ty == 8 && c == 2 -> if (v < .5f) "Trem" else "Pan"
         ty == 7 -> { val db = ((v - .5f) * 24f).roundToInt(); if (db > 0) "+${db}dB" else "${db}dB" }
-        ty == 9 && j == 0 -> "${(10.0 * Math.pow(60.0, v.toDouble())).roundToInt()}ms"
-        ty == 13 && j == 0 -> "${(v * 250).roundToInt()}%"
+        ty == 18 && c < 2 -> { val db = ((v - .5f) * 24f).roundToInt(); if (db > 0) "+${db}dB" else "${db}dB" }
+        ty == 9 && c == 0 -> "${(10.0 * Math.pow(60.0, v.toDouble())).roundToInt()}ms"
+        ty == 13 && c == 0 -> "${(v * 250).roundToInt()}%"
+        ty == 16 && c == 0 -> syncDivs[(v * 7.99f).toInt().coerceIn(0, 7)]
+        ty == 14 && c == 4 -> String.format("%.2fHz", 0.15 * Math.pow(2.5 / 0.15, v.toDouble()))
+        ty == 21 && c == 0 -> "${(-70f + v * 70f).roundToInt()}dB"
         else -> (v * 100).roundToInt().toString()
     }
+    val wtNames = listOf("Basic", "PWM", "Sync Saw", "Sync Sine", "Formant", "Vowels", "Harmonic", "Odd Build",
+        "Saw Build", "Organ", "Bell", "FM 1:1", "FM 1:2", "FM 1:3", "Wavefold", "Drive",
+        "Bit Saw", "Noise Spec", "Chebyshev", "Comb", "Reso Sweep", "Tilt", "PPG Steps", "Octaves",
+        "Asym Pulse", "Phase Dist", "Choir", "Glass", "Metallic", "Gaps", "Drift", "Ring")
     val resNames = listOf("1/16", "1/32", "1/64")
     val trackDefaults = listOf(.75f, .5f, 0f, 0f)
     val masterParams = listOf("DlyTime", "DlyFdbk", "DlyTone", "DlyLvl", "RevSize", "RevDamp", "RevLvl", "Drive", "Volume",
@@ -204,6 +238,11 @@ object Defs {
             machine == 23 && i == 32 -> listOf("LP12", "LP24", "BP", "HP")[(v * 3.99f).toInt().coerceIn(0, 3)]
             machine == 23 && i == 35 -> if (v > .5f) "On" else "Off"
             machine == 23 && i == 36 -> "${1 + (v * 2.99f).toInt().coerceIn(0, 2)}x"
+            machine == 24 && i == 0 -> wtNames[(v * 31.99f).toInt().coerceIn(0, 31)]
+            machine == 24 && i == 1 -> String.format("%.1f", 1f + v * 15f)
+            machine == 24 && (i == 2 || i == 10) -> { val p = ((v - .5f) * 200f).roundToInt(); if (p > 0) "+$p" else "$p" }
+            machine == 24 && i == 6 -> "${1 + (v * 3.99f).toInt().coerceIn(0, 3)}x"
+            machine == 24 && i == 36 -> listOf("LP12", "LP24", "BP", "HP")[(v * 3.99f).toInt().coerceIn(0, 3)]
             machine == 11 && i == 4 -> { val st = ((v - .5f) * 48).roundToInt(); if (st > 0) "+$st" else "$st" }
             machine == 11 && i == 8 -> { val p = ((v - .5f) * 200).roundToInt(); if (p == 0) "Stop" else if (p < 0) "<$p" else ">$p" }
             machine == 12 && i == 0 -> fmRatios[(v * 11.99f).toInt().coerceIn(0, 11)]
@@ -287,7 +326,7 @@ class Project {
     var name = "untitled"
     var bpm = 120f
     var swing = 50f
-    val master = FloatArray(MASTER_PARAMS) { i -> Defs.masterDefaults.getOrElse(i) { if (i >= 16 && (i - 16) % 4 == 3) 1f else .5f } }
+    val master = FloatArray(MASTER_PARAMS) { i -> Defs.masterDefaults.getOrElse(i) { if (i in 16 until 32 && (i - 16) % 4 == 3) 1f else .5f } }
     val tracks = Array(TRACKS) { TrackData() }
     val patterns = Array(PATTERNS) { PatternData() }
     val songPat = ArrayList<Int>()
@@ -304,55 +343,45 @@ class Project {
     }
     /** name of a track parameter, including the insert slots (16..23) */
     fun paramName(t: Int, i: Int): String {
-        if (i < 16 || i >= 24) return Defs.paramName(tracks[t].machine, i)
-        val slot = (i - 16) / 4; val j = (i - 16) % 4
-        val ty = tracks[t].insType[slot]
-        if (ty <= 0) return ""
-        val ab = if (slot == 0) "A" else "B"
-        return if (j == 3) "$ab Mix" else Defs.inserts[ty].params.getOrNull(j)?.let { "$ab $it" } ?: ""
+        val sc = Defs.insSlot(i, 2) ?: return Defs.paramName(tracks[t].machine, i)
+        val n = Defs.insName(tracks[t].insType[sc.first], sc.second)
+        return if (n.isEmpty()) "" else "${if (sc.first == 0) "A" else "B"} $n"
     }
     fun paramDefault(t: Int, i: Int): Float {
-        if (i < 16 || i >= 24) return Defs.paramDefault(tracks[t].machine, i)
-        val slot = (i - 16) / 4; val j = (i - 16) % 4
-        return if (j == 3) 1f else Defs.inserts[tracks[t].insType[slot]].defaults.getOrElse(j) { .5f }
+        val sc = Defs.insSlot(i, 2) ?: return Defs.paramDefault(tracks[t].machine, i)
+        return Defs.insDefault(tracks[t].insType[sc.first], sc.second)
     }
     fun formatParam(t: Int, i: Int, v: Float): String {
-        if (i < 16 || i >= 24) return Defs.formatParam(tracks[t].machine, i, v)
-        val slot = (i - 16) / 4; val j = (i - 16) % 4
-        return Defs.formatInsert(tracks[t].insType[slot], j, v)
+        val sc = Defs.insSlot(i, 2) ?: return Defs.formatParam(tracks[t].machine, i, v)
+        return Defs.formatInsert(tracks[t].insType[sc.first], sc.second, v)
     }
     // ---------------- master FX chain (master params 16..31)
     val mfxType = IntArray(4)
     fun masterParamName(i: Int): String {
         if (i < Defs.masterParams.size) return Defs.masterParams[i]
-        if (i < 16 || i >= 32) return ""
-        val slot = (i - 16) / 4; val j = (i - 16) % 4
-        val ty = mfxType[slot]
-        if (ty <= 0) return ""
-        return "FX${slot + 1} " + (if (j == 3) "Mix" else Defs.inserts[ty].params.getOrNull(j) ?: return "")
+        val sc = Defs.insSlot(i, 4) ?: return ""
+        val n = Defs.insName(mfxType[sc.first], sc.second)
+        return if (n.isEmpty()) "" else "FX${sc.first + 1} $n"
     }
     fun masterParamDefault(i: Int): Float {
         if (i < Defs.masterDefaults.size) return Defs.masterDefaults[i]
-        val slot = (i - 16) / 4; val j = (i - 16) % 4
-        return if (j == 3) 1f else Defs.inserts[mfxType[slot]].defaults.getOrElse(j) { .5f }
+        val sc = Defs.insSlot(i, 4) ?: return .5f
+        return Defs.insDefault(mfxType[sc.first], sc.second)
     }
-    fun formatMasterParam(i: Int, v: Float): String =
-        if (i < 16) Defs.formatMaster(i, v) else Defs.formatInsert(mfxType[(i - 16) / 4], (i - 16) % 4, v)
+    fun formatMasterParam(i: Int, v: Float): String {
+        if (i < 16) return Defs.formatMaster(i, v)
+        val sc = Defs.insSlot(i, 4) ?: return (v * 100).roundToInt().toString()
+        return Defs.formatInsert(mfxType[sc.first], sc.second, v)
+    }
     fun setMasterFx(slot: Int, type: Int) {
         mfxType[slot] = type
-        val def = Defs.inserts[type]
-        for (j in 0 until 3) master[16 + slot * 4 + j] = def.defaults.getOrElse(j) { .5f }
-        master[16 + slot * 4 + 3] = 1f
-        for (j in 0 until 4) Native.setMaster(16 + slot * 4 + j, master[16 + slot * 4 + j])
+        for (c in 0..6) { val i = Defs.insIndex(slot, c); master[i] = Defs.insDefault(type, c); Native.setMaster(i, master[i]) }
         Native.setMasterFx(slot, type)
     }
     fun setInsert(t: Int, slot: Int, type: Int) {
         val tr = tracks[t]
         tr.insType[slot] = type
-        val def = Defs.inserts[type]
-        for (j in 0 until 3) tr.params[16 + slot * 4 + j] = def.defaults.getOrElse(j) { .5f }
-        tr.params[16 + slot * 4 + 3] = 1f
-        for (j in 0 until 4) Native.setParam(t, 16 + slot * 4 + j, tr.params[16 + slot * 4 + j])
+        for (c in 0..6) { val i = Defs.insIndex(slot, c); tr.params[i] = Defs.insDefault(type, c); Native.setParam(t, i, tr.params[i]) }
         Native.setInsert(t, slot, type)
     }
     fun destName(d: Int): String = when {
@@ -478,7 +507,7 @@ class Project {
             pr.swing = o.optDouble("swing", 50.0).toFloat()
             o.optJSONArray("master")?.let { a -> for (i in 0 until minOf(a.length(), MASTER_PARAMS)) pr.master[i] = a.getDouble(i).toFloat() }
             if (o.optInt("masterVer", 1) < 2) {   // older projects: new compressor starts at defaults, off
-                for (i in 9 until MASTER_PARAMS) pr.master[i] = if (i < Defs.masterDefaults.size) Defs.masterDefaults[i] else if ((i - 16) % 4 == 3) 1f else .5f
+                for (i in 9 until MASTER_PARAMS) pr.master[i] = if (i < Defs.masterDefaults.size) Defs.masterDefaults[i] else if (i in 16 until 32 && (i - 16) % 4 == 3) 1f else .5f
             }
             o.optJSONArray("mfx")?.let { a -> for (s in 0 until minOf(4, a.length())) pr.mfxType[s] = a.getInt(s).coerceIn(0, Defs.inserts.size - 1) }
             o.optJSONArray("tracks")?.let { ta ->

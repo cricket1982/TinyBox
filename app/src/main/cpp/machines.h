@@ -5,6 +5,7 @@
 // 10  : polyphonic synth
 #pragma once
 #include "dsp.h"
+#include "wavetables.h"
 #include <vector>
 #include <cstring>
 
@@ -19,7 +20,7 @@ enum MachineId {
     M_CHIP, M_KSDRUM, M_VOX,
     M_WEST, M_PD, M_FORMANT,
     M_ONESHOT, M_VOICE,
-    M_FM4, M_ANALOG,
+    M_FM4, M_ANALOG, M_WAVETABLE,
     M_COUNT
 };
 
@@ -1535,6 +1536,94 @@ public:
     }
 };
 
+// ---------------------------------------------------------------- Wavetable synth
+// page 1: 0 Table 1 Position 2 PosEnv(+-) 3 LFO depth 4 LFO rate 5 Detune 6 Unison 7 Sub 8 Cutoff 9 Reso 10 FEnv(+-) 11 Drive
+// page 2: 24-27 position ADSR, 28-31 filter ADSR, 32-35 amp ADSR, 36 FiltType 37 KeyTrk 38 Vel>Amp 39 Vibrato
+class Wavetable : public Machine {
+    struct V { int note = -1; ADSR penv, fenv, env; float vel = 0, gateLeft = -1, freq = 0, ph[4] = {0, .25f, .5f, .75f}, sub = 0; int age = 0; SVF fl, fr, fl2, fr2; };
+    static constexpr int NV = 8;
+    V v[NV]; float lfo = 0, posLfo = 0; int ctr = 0;
+    const wt::Bank &bank = wt::bank();
+    void start(int note, float vel, float gate) {
+        V *x = allocVoice(v);
+        x->note = note; x->vel = vel; x->gateLeft = gate; x->age = 0; x->freq = mtof((float)note);
+        if (x->env.env < 0.001f) { x->fl.reset(); x->fr.reset(); x->fl2.reset(); x->fr2.reset(); x->penv.env = 0; x->fenv.env = 0; }
+        x->env.stage = 1; x->penv.stage = 1; x->fenv.stage = 1;
+    }
+public:
+    void trigger(const TrigParams &t) override {
+        for (int k = 0; k < t.nnotes; ++k) if (t.notes[k] >= 0) start(std::clamp(t.notes[k], 0, 127), t.vel, t.gateSamples);
+    }
+    void noteOff(int note) override {
+        for (auto &x : v) if (x.note == note && x.env.stage && x.env.stage < 3 && x.gateLeft < 0) { x.env.stage = 3; x.penv.stage = 3; x.fenv.stage = 3; }
+    }
+    void allOff() override { for (auto &x : v) if (x.env.stage) { x.env.stage = 3; x.penv.stage = 3; x.fenv.stage = 3; } }
+    void render(float *l, float *r, int n, const float *p) override {
+        bool any = false; for (auto &x : v) any |= x.env.stage != 0;
+        if (!any) return;
+        const int table = std::clamp((int)(p[0] * (wt::kTables - 0.01f)), 0, wt::kTables - 1);
+        const float pos0 = p[1] * (wt::kFrames - 1), penvAmt = (p[2] - 0.5f) * 2.f * (wt::kFrames - 1);
+        const float lfoDepth = p[3] * (wt::kFrames - 1) * 0.5f, lfoRate = expo(p[4], 0.05f, 12.f);
+        const int uni = 1 + std::clamp((int)(p[6] * 3.99f), 0, 3);
+        const float det = p[5] * 0.02f;
+        const float sub = p[7] * 0.6f;
+        const float cut = expo(p[8], 40.f, 18000.f), q = 0.5f + p[9] * 9.f, fAmt = (p[10] - 0.5f) * 2.f * 7.f;
+        const bool filt = p[8] < 0.995f || p[10] != 0.5f;
+        const float drive = p[11], gg = 1.f + drive * 4.f, gn = drive > 0.f ? softclip(gg) : 1.f;
+        const int ftype = std::clamp((int)(p[36] * 3.99f), 0, 3);
+        const float keyT = p[37], velA = p[38], vib = p[39] * 0.6f;
+        for (auto &x : v) if (x.env.stage) {
+            x.penv.set(expo(p[24], 0.001f, 6.f), expo(p[25], 0.01f, 8.f), p[26], expo(p[27], 0.01f, 8.f), sr);
+            x.fenv.set(expo(p[28], 0.001f, 4.f), expo(p[29], 0.01f, 6.f), p[30], expo(p[31], 0.01f, 6.f), sr);
+            x.env.set(expo(p[32], 0.001f, 4.f), expo(p[33], 0.01f, 6.f), p[34], expo(p[35], 0.01f, 8.f), sr);
+        }
+        static const float kSpreadPan[4][4] = {{0.5f}, {0.2f, 0.8f}, {0.15f, 0.5f, 0.85f}, {0.1f, 0.37f, 0.63f, 0.9f}};
+        static const float kSpreadDet[4][4] = {{0.f}, {-1.f, 1.f}, {-1.f, 0.f, 1.f}, {-1.f, -0.33f, 0.33f, 1.f}};
+        const float norm = 0.35f / std::sqrt((float)uni);
+        for (int i = 0; i < n; ++i) {
+            lfo += 5.f / sr; if (lfo >= 1.f) lfo -= 1.f;
+            posLfo += lfoRate / sr; if (posLfo >= 1.f) posLfo -= 1.f;
+            const float vm = vib > 0.f ? std::pow(2.f, vib * fsin2pi(lfo) / 12.f) : 1.f;
+            const float lfoPos = lfoDepth * fsin2pi(posLfo);
+            const bool upd = (ctr++ & 15) == 0;
+            float oL = 0.f, oR = 0.f;
+            for (auto &x : v) {
+                if (!x.env.stage) continue;
+                ++x.age;
+                if (x.gateLeft >= 0.f) { x.gateLeft -= 1.f; if (x.gateLeft < 0.f && x.env.stage < 3) { x.env.stage = 3; x.penv.stage = 3; x.fenv.stage = 3; } }
+                float ae = x.env.tick(), pe = x.penv.tick(), fe = x.fenv.tick();
+                if (!x.env.stage) continue;
+                const float pos = clampf(pos0 + penvAmt * pe + lfoPos, 0.f, wt::kFrames - 1.001f);
+                const float base = x.freq * vm / sr;
+                float sl = 0.f, sr2 = 0.f;
+                for (int u = 0; u < uni; ++u) {
+                    float dt = base * (1.f + det * kSpreadDet[uni - 1][u]);
+                    x.ph[u] += dt; if (x.ph[u] >= 1.f) x.ph[u] -= 1.f;
+                    float s = wt::read(bank, table, pos, x.ph[u], dt);
+                    float pan = kSpreadPan[uni - 1][u];
+                    sl += s * (1.f - pan) * 2.f; sr2 += s * pan * 2.f;
+                }
+                x.sub += base * 0.5f; if (x.sub >= 1.f) x.sub -= 1.f;
+                float sb = fsin2pi(x.sub) * sub;
+                sl = sl * norm + sb; sr2 = sr2 * norm + sb;
+                if (filt) {
+                    if (upd) {
+                        float fc = cut * std::pow(2.f, fAmt * fe + keyT * (x.note - 60) / 12.f);
+                        x.fl.set(fc, ftype == 1 ? q * 0.7f : q, sr); x.fr.set(fc, ftype == 1 ? q * 0.7f : q, sr);
+                        x.fl2.set(fc, 0.6f, sr); x.fr2.set(fc, 0.6f, sr);
+                    }
+                    float a, b, c;
+                    x.fl.proc(sl, a, b, c); sl = ftype == 0 ? a : ftype == 1 ? x.fl2.lp(a) : ftype == 2 ? b * x.fl.k : c;
+                    x.fr.proc(sr2, a, b, c); sr2 = ftype == 0 ? a : ftype == 1 ? x.fr2.lp(a) : ftype == 2 ? b * x.fr.k : c;
+                }
+                float g = ae * (1.f - velA + velA * x.vel);
+                oL += sl * g; oR += sr2 * g;
+            }
+            l[i] += softclip(oL * gg) / gn; r[i] += softclip(oR * gg) / gn;
+        }
+    }
+};
+
 inline Machine *makeMachine(int id, float sr, SampleSlot *slot) {
     Machine *m = nullptr;
     switch (id) {
@@ -1561,6 +1650,7 @@ inline Machine *makeMachine(int id, float sr, SampleSlot *slot) {
         case M_VOICE: m = new PMVoice(); break;
         case M_FM4: m = new FM4(); break;
         case M_ANALOG: m = new Analog(); break;
+        case M_WAVETABLE: m = new Wavetable(); break;
         case M_SYNTH: default: m = new PolySynth(); break;
     }
     m->sr = sr;

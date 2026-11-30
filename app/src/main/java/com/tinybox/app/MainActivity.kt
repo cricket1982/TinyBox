@@ -39,6 +39,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Native.start()
+        thread { Native.warmup() }   // build the wavetables in the background
         view = GrooveView(this)
         setContentView(view)
         hideSystemBars()

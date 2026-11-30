@@ -313,6 +313,7 @@ void Engine::process(float *out, int frames) {
         while (cmds.pop(c)) handleCmd(c);
         runSequencer(n);
         runLfos(n);
+        g_insertSps.store(sr * 60.f / (bpm.load() * 4.f), std::memory_order_relaxed);
 
         std::memset(busL, 0, sizeof(float) * n); std::memset(busR, 0, sizeof(float) * n);
         std::memset(dlyL, 0, sizeof(float) * n); std::memset(dlyR, 0, sizeof(float) * n);
@@ -341,8 +342,8 @@ void Engine::process(float *out, int frames) {
                 tr.trigCount.fetch_add(1, std::memory_order_relaxed);
             }
             if (pos < n) m->render(tbufL + pos, tbufR + pos, n - pos, tr.eff);
-            tr.ins[0].process(tbufL, tbufR, n, tr.eff + 16);
-            tr.ins[1].process(tbufL, tbufR, n, tr.eff + 20);
+            tr.ins[0].process(tbufL, tbufR, n, tr.eff + 16, tr.eff + 40);
+            tr.ins[1].process(tbufL, tbufR, n, tr.eff + 20, tr.eff + 44);
 
             // mixer (gains ramp over the block to avoid zipper noise)
             float lv = tr.eff[TP_LEVEL]; lv = lv * lv * 1.6f;
@@ -579,7 +580,7 @@ void Engine::process(float *out, int frames) {
             // ---- master FX chain (4 slots), processed per sample through a 1-sample block
             if (mfx[0].type.load(std::memory_order_relaxed) | mfx[1].type.load(std::memory_order_relaxed) |
                 mfx[2].type.load(std::memory_order_relaxed) | mfx[3].type.load(std::memory_order_relaxed)) {
-                for (int s2 = 0; s2 < 4; ++s2) mfx[s2].process(&L, &R, 1, mEff + MP_FX0 + s2 * 4);
+                for (int s2 = 0; s2 < 4; ++s2) mfx[s2].process(&L, &R, 1, mEff + MP_FX0 + s2 * 4, mEff + 40 + s2 * 4);
             }
             // ---- pumping compressor (peak detector, smoothed gain reduction; optional key track)
             {
